@@ -39,12 +39,15 @@ style / layout / paint，由浏览器自己决定什么时候真正渲染。
 ## 注入的规则
 
 ```css
-[data-chat-flow] :is([class*="_markdown_"], [class$="_markdown"], [class*="_markdown "]):not([class*="_icon"]):not(svg){content-visibility:auto;contain-intrinsic-size:auto 320px}
+[data-chat-flow] :is([class^="_markdown_"], [class*=" _markdown_"], [class$="_markdown"], [class*="_markdown "]):not([class*="_icon"]):not(svg){content-visibility:auto;contain-intrinsic-size:auto 320px}
 ```
 
 - 只作用在**聊天列**（`[data-chat-flow]`）里。v1.0.11 及更早是全局匹配，连右侧文档预览、
   工具详情、对话框和轨迹表都会中招——那些是内滚区域，320px 占位会让滚动条把自己的长度算成估算值。
   聊天列是唯一会无限变长的界面，所以只留它。
+  （`data-chat-flow` 在 DOM 里其实有**两处**：聊天列本身，以及它内部 step-process 的内容容器。
+  后者嵌在前者里，正文仍通过外层锚点命中，所以一条规则覆盖两处，作用域不变。）
+
 - 命中消息正文容器。前端 CSS-module 的类名有两种形态，插件两种都认：
   - `_<local>_<hash>_<line>`，例如 `_markdown_13jw0_5`（**0.2.2 及更早**，由 Vite 生成哈希）；
   - `<hash>_<local>`，例如 `G5Nw3G_markdown`（**0.2.3 起**，`ui-primitives` 的样式改由 module 元数据
@@ -57,8 +60,12 @@ style / layout / paint，由浏览器自己决定什么时候真正渲染。
     都在改，`column` 类名始终是 `EvIC1a_column`。
     规则只认 `markdown` 这个本地名，不认哈希。
 
-  所以选择器里是 `:is([class*="_markdown_"], [class$="_markdown"], [class*="_markdown "])` 三段：
-  第一段认旧形态，后两段认新形态（单个类名结束 / 后面还跟着别的类名）。
+  所以选择器里是 `:is([class^="_markdown_"], [class*=" _markdown_"], [class$="_markdown"], [class*="_markdown "])`
+  四段：前两段认旧形态（它是唯一类名 / 它前面还有别的类名），后两段认新形态（单个类名结束 / 后面还跟着别的类名）。
+  旧形态的两段都锚在**类名边界**上（属性开头或一个空格），而不是像 v1.0.16 及更早那样写成
+  `[class*="_markdown_"]` —— 后者会命中任何中间恰好含 `_markdown_` 的无关类名（`foo_markdown_bar`），
+  给不相干元素塞一个 320px 占位框。DSH 各代拼接类名用的都是单个空格（`clsx` 的 `n += ' ' + …`、
+  `ChatGroupSeat` 的 `join(' ')`），所以锚定边界不损失任何真实命中。
 
   0.2.3-alpha.3 / alpha.4 / 0.3.0-alpha.1 的官方插件产物里实测：`ui-primitives` 的 `lib/client.js` 里
   只有两个 `*_markdown` 类名 —— `G5Nw3G_markdown`（`MarkdownText` 的 `.markdown`，与 `imageButton`/
@@ -124,7 +131,7 @@ dsh plugin --profile <profile> add https://github.com/Light-EI/dsh-chat-perf-css
 在 DSH 窗口的开发者工具里执行（用的是插件那条完整选择器，不要只看第一个匹配元素）：
 
 ```js
-const els = document.querySelectorAll('[data-chat-flow] :is([class*="_markdown_"], [class$="_markdown"], [class*="_markdown "]):not([class*="_icon"]):not(svg)');
+const els = document.querySelectorAll('[data-chat-flow] :is([class^="_markdown_"], [class*=" _markdown_"], [class$="_markdown"], [class*="_markdown "]):not([class*="_icon"]):not(svg)');
 `匹配 ${els.length} 个，生效 ${[...els].filter(e => getComputedStyle(e).contentVisibility === 'auto').length} 个`
 ```
 
@@ -173,7 +180,7 @@ const els = document.querySelectorAll('[data-chat-flow] :is([class*="_markdown_"
 - 宿主半边是空的：`export function apply() {}`，不注册服务、不注入依赖、不改配置。
 - 不碰 KaTeX 输出：不改 `output` 选项，不动 MathML，也不给公式加任何 CSS 规则。
 - 不碰模型 / 工具 / 凭据 / 系统提示词 / 会话日志 / 压缩逻辑。
-- 无网络请求、无 localStorage、无事件监听、无定时器、无 MutationObserver。
+- 无网络请求、无 localStorage、无事件监听、无 MutationObserver。唯一运行期动作是一次**有界自检**：挂载后最多查 8 次、间隔 1.5 秒，一旦命中就停；命中不了又确实渲染了助手内容时 `console.warn` 一次（见[兼容性](#兼容性)）。
 - 零依赖：`dependencies` / `peerDependencies` 都不声明；CSS 在运行时由插件自己拼出来，Cordis 由 DSH 自身提供。
 
 ## 已知副作用（纯外观，滚动即自愈）
@@ -195,9 +202,11 @@ const els = document.querySelectorAll('[data-chat-flow] :is([class*="_markdown_"
 | 维度 | 说明 |
 |---|---|
 | DSH 版本 | **0.2.1-rc.2 / rc.3 / rc.5** 实测通过（2026-10-22 / 10-24 / 11-01）；**0.2.2-rc.1、rc.2、rc.3、rc.4、rc.5 已适配**（2026-11-05 / 11-11 / 11-13 / 11-17 / 11-18，接口核对）；**0.2.3-alpha.1 已适配**（2026-11-22，源码级核对；v1.0.11 的适配判断有误，v1.0.12 修正）；**0.2.3-alpha.2 已适配**（2026-11-23，产物级核对，只改了 Node 版本要求）；**0.2.3-alpha.3 已适配**（2026-11-28，产物级核对，插件代码无需改动）；**0.2.3-alpha.4 已适配**（2026-12-05，产物级核对，插件代码无需改动）；**0.3.0-alpha.1 已适配**（2026-12-12，产物级核对，插件代码无需改动）。rc.1 的 Go 高亮卡死修复与「折叠后只保留最后一条回答」开关、rc.2 的 markdown fence 包裹层与「向上加载更早消息」、rc.3 新增的「DeepSeek 会话导入」实验插件，都不与本插件冲突。rc.4 是纯修复版：源码只动了 `experimental/liveshare` 的桌面端分享、`llm` 与 `llm-deepseek` 的异常响应处理三个文件。rc.5 只动搜索链路：8 个源码文件全在 `web`、`web-search-deepseek`、`tool-web` 与「网络搜索」设置卡里，作用是让 DeepSeek 模型改用服务端搜索（不按次计费）。**0.2.3-alpha.1 是跨小版本升级**：Cordis 同步到 4.0.0-rc.12、会话状态迁到新包、大量插件 API 有迁移要求。对本插件有两处真实影响：① **CSS-module 类名换了形态**——`ui-primitives` 的样式从 Web 外壳的 CSS 文件搬到 module 元数据、改由 renderer 在挂载时安装，哈希也从 Vite 换成了 lightningcss 的 `[hash]_[local]`，类名由 `_<local>_<hash>` 变成 `<hash>_<local>`（官方升级指南 `client-module-metadata` 明确写了这件事，并建议插件不要匹配生成类名）；v1.0.12 起两种形态都匹配。② **模块系统不再清扫 `style[data-plugin]` 标签**（`removeOwnedStyles` 已移除，框架只安装模块自带元数据声明的样式、且从不扫描 DOM），所以插件自己管好标签：带自己的身份标记、`apply` 时先清旧副本。其余照旧：`MarkdownText` 的 `clsx(css.markdown, …)`、`ChatFlow` 的 `entries.map`、`window.__ModuleLoader__.load({id, factory})`、`ctx.effect` 都在；`content-visibility`/`contain-intrinsic` 全仓仍为 0 处、`useVirtualizer` 位置不变、消息列表仍无虚拟化。**0.2.3-alpha.2 只改了 Node 版本下限**（`engines.node` 变为 `^24.22.3 \|\| >=26.13.1`，内置 undici 的安全修复版本）：与 alpha.1 相比，10 个契约文件逐字节相同，全仓代码文件只有 11 个变化，落在 `packages/` 里的 3 个还都是注释——没有客户端 DOM/CSS 契约变化，插件不需要改；这条要求只影响用源码或 npm 跑 Host 的人，插件的 Host 半边是空函数、不碰 Node API。**0.2.3-alpha.3 是大版本**（React 19、工具注册表重构、`ui-primitives`/`ui-slots`/`ui-dockkit` 改成动态插件包），但对本插件零影响：`data-chat-flow` 仍挂在聊天列上、`MarkdownText` 仍 `clsx(css.markdown, …)`、`FileTypeIcon` 仍 `clsx(css.icon, css[type])`、`ChatFlow` 仍 `entries.map`；新出现的**包样式隔离**是每个包自己 opt-in 的 `@scope`（`document-styles.ts` 只作用于模块 `meta` 声明的样式表），插件手写的那条全局样式不受影响；`DshClientModuleManifest` 仍只要求 `id` + `factory`。**0.3.0-alpha.1 是 0.2.3 之后的第一个 minor**（导入 DeepSeek 会话、会话面板重做、启动与流式提速、多列表格改为正文内换行+表内横向滚动），对本插件仍然零影响：`MarkdownText.tsx`、`ChatFlow.tsx`、`FileTypeIcon.tsx` 与模块系统四个文件（`manifest`/`system`/`entry-lifecycle`/`index`）全部逐字节未变，`ChatView` 只是给滚动容器加了 `tabIndex={-1}` 与「转轮导航隐藏时把焦点交给正文」，`data-chat-flow` 与 `renderSlot('conversation.chat.flow')` 位置不变。唯一动到我们选择器的是 `MarkdownText.module.css`（表格滚动规则改写成 `:where()` 包裹），但类名哈希由文件路径决定、不由内容决定，所以仍是 `G5Nw3G_markdown`。**0.2.3-alpha.4 是加载与交互优化的版本**（会话多/重试记录多/历史图片多时启动与会话加载更快、切换侧栏标签与开合会话面板更跟手、`@property` 让行距变化只重排该行、用 `container-type: inline-size` 取代 JS 测宽表宽度），对本插件同样零影响：`MarkdownText` 与两个 CSS 模块逐字节未变（所以类名哈希与 alpha.3 完全相同）、`ChatView` 只是把 `hasMore` 收窄到「未被折叠的会话」、`document-styles.ts` 与加载器 `entry-lifecycle.ts` 一字未动。`package.json` 里 `engines.dsh` 声明为 `>=0.2.1-rc.2`：DSH 用 `semver.satisfies(…, { includePrerelease: true })` 校验，所以预发布版（含 `0.2.3-alpha.3`）都满足；用默认 semver 语义的第三方工具会认为不满足，这是 DSH 自己的放宽规则。`immediately: true` 让这个包在启动第一批发包里预取——它只有几 KB，但换来样式在首屏渲染前就位，避免长会话先按原高度排版再回流。 |
-| 会静默失效的地方 | 命中依赖前端 CSS-module 类名（消息正文容器的本地名 `markdown`）。DSH 前端一旦改名、改结构、或再换一次构建管线，规则就会**静默失效**：页面一切正常，只是没有优化。0.2.3 就换过一次形态，v1.0.11 因此完全没命中。前端的根节点上没有可长期依赖的稳定属性（`data-markdown-variant` 只在紧凑变体上出现），所以只能匹配类名。用上面「装完怎么确认」那条命令可以分清是「没生效」还是「没效果」 |
+| 会静默失效的地方 | 命中依赖前端 CSS-module 类名（消息正文容器的本地名 `markdown`）。DSH 前端一旦改名、改结构、或再换一次构建管线，规则就会**静默失效**：页面一切正常，只是没有优化。0.2.3 就换过一次形态，v1.0.11 因此完全没命中。前端的根节点上没有可长期依赖的稳定属性（`data-markdown-variant` 只在紧凑变体上出现），所以只能匹配类名。用上面「装完怎么确认」那条命令可以分清是「没生效」还是「没效果」。v1.0.17 起还加了一次**有界自检**：挂载后最多查 8 次（约 12 秒）、命中即停，若聊天列里已经渲染出助手内容却一个都没匹配上，就在控制台 `console.warn` 一次并提示去看「装完怎么确认」——只告警一次、每页一次，不会持续轮询 |
 | 浏览器 | 需要 Chromium 85+（`content-visibility`）。Electron 与新版 Chrome/Edge 均满足 |
 | Firefox / Safari | Firefox 125+、Safari 18+ 起支持（Safari 17.6 及更早不支持）。老版本浏览器会忽略这条规则 —— 退化为「没有优化」，不会出错 |
+| `engines.dsh` 与 prerelease | 本包声明 `engines.dsh: ">=0.2.1-rc.2"`。按**严格** semver，`0.3.0-alpha.1` 这类 prerelease **不满足**它（prerelease 只被同一 `major.minor.patch` 的 comparator 接纳）；DSH 放行是因为它用 `semver.satisfies(..., { includePrerelease: true })`（`packages/boot/app-boot/src/plugin-compatibility.ts`）。第三方工具若按默认参数判兼容，会把本插件误判成「不支持 0.3.0」 |
+| bundle entry id 前缀 | 本插件插入的 bundle entry id 是 `dsh-chat-perf-css`，不带 `包名:` 前缀。DSH 建包指引里建议带前缀（`creation-recommendations` 的文案，0.2.2 起就有），但**没有任何代码校验**，官方自己的 bundle 也不遵守。不改 id 的原因是 profile 的 `cordis.patch.yml` 覆盖层按 **entry id** 键控——改名会让用户写过/禁用过的该条目变成孤儿配置 |
 
 ## 反馈
 
